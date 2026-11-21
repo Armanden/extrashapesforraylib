@@ -290,3 +290,356 @@ pub fn draw_poly_lines_ex_hollow(center: Vector2, sides: c_int, radius: f32, rot
     rl.DrawPolyLinesEx(center, sides, radius, rotation, line_thick, color);
     rl.DrawPolyLinesEx(center, sides, radius - border, rotation, line_thick, background_color);
 }
+
+const deg_to_rad: f32 = std.math.pi / 180.0;
+
+fn clamp(value: f32, min_value: f32, max_value: f32) f32 {
+    return @min(@max(value, min_value), max_value);
+}
+
+fn rotate(point: Vector2, rotation: f32) Vector2 {
+    const radians = rotation * deg_to_rad;
+    const c = @cos(radians);
+    const s = @sin(radians);
+    return .{ .x = point.x * c - point.y * s, .y = point.x * s + point.y * c };
+}
+
+fn radial_point(center: Vector2, radius: f32, angle: f32) Vector2 {
+    return .{ .x = center.x + @cos(angle) * radius, .y = center.y + @sin(angle) * radius };
+}
+
+fn draw_polygon_fan(center: Vector2, points: []const Vector2, color: Color) void {
+    if (points.len < 3) return;
+    for (points, 0..) |point, i| {
+        rl.DrawTriangle(center, point, points[(i + 1) % points.len], color);
+    }
+}
+
+fn draw_quad_filled(a: Vector2, b: Vector2, c: Vector2, d: Vector2, color: Color) void {
+    rl.DrawTriangle(a, b, c, color);
+    rl.DrawTriangle(a, c, d, color);
+}
+
+fn draw_rounded_rectangle_filled(rec: Rectangle, radius: f32, segments: c_int, color: Color) void {
+    const r = clamp(radius, 0, @min(rec.width, rec.height) / 2);
+    if (r <= 0 or segments <= 0) {
+        rl.DrawRectangleRec(rec, color);
+        return;
+    }
+
+    rl.DrawRectangleRec(.{ .x = rec.x + r, .y = rec.y, .width = rec.width - r * 2, .height = rec.height }, color);
+    rl.DrawRectangleRec(.{ .x = rec.x, .y = rec.y + r, .width = rec.width, .height = rec.height - r * 2 }, color);
+    rl.DrawCircleSector(.{ .x = rec.x + r, .y = rec.y + r }, r, 180, 270, segments, color);
+    rl.DrawCircleSector(.{ .x = rec.x + rec.width - r, .y = rec.y + r }, r, 270, 360, segments, color);
+    rl.DrawCircleSector(.{ .x = rec.x + r, .y = rec.y + rec.height - r }, r, 90, 180, segments, color);
+    rl.DrawCircleSector(.{ .x = rec.x + rec.width - r, .y = rec.y + rec.height - r }, r, 0, 90, segments, color);
+}
+
+fn draw_star_filled(center: Vector2, points: c_int, outer_radius: f32, inner_radius: f32, rotation: f32, color: Color) void {
+    if (points < 3) return;
+
+    const count: usize = @intCast(points * 2);
+    const step: f32 = 180.0 / @as(f32, @floatFromInt(points));
+    for (0..count) |i| {
+        const next = (i + 1) % count;
+        const radius_a: f32 = if (i % 2 == 0) outer_radius else inner_radius;
+        const radius_b: f32 = if (next % 2 == 0) outer_radius else inner_radius;
+        const angle_a = (rotation + @as(f32, @floatFromInt(i)) * step) * deg_to_rad;
+        const angle_b = (rotation + @as(f32, @floatFromInt(next)) * step) * deg_to_rad;
+        rl.DrawTriangle(center, radial_point(center, radius_a, angle_a), radial_point(center, radius_b, angle_b), color);
+    }
+}
+
+fn draw_trapezoid_filled(center: Vector2, top_width: f32, bottom_width: f32, height: f32, color: Color) void {
+    const top_left = Vector2{ .x = center.x - top_width / 2, .y = center.y - height / 2 };
+    const top_right = Vector2{ .x = center.x + top_width / 2, .y = center.y - height / 2 };
+    const bottom_right = Vector2{ .x = center.x + bottom_width / 2, .y = center.y + height / 2 };
+    const bottom_left = Vector2{ .x = center.x - bottom_width / 2, .y = center.y + height / 2 };
+    draw_quad_filled(top_left, top_right, bottom_right, bottom_left, color);
+}
+
+fn draw_parallelogram_filled(center: Vector2, width: f32, height: f32, skew: f32, color: Color) void {
+    const bottom_left = Vector2{ .x = center.x - width / 2 - skew / 2, .y = center.y + height / 2 };
+    const bottom_right = Vector2{ .x = center.x + width / 2 - skew / 2, .y = center.y + height / 2 };
+    const top_right = Vector2{ .x = center.x + width / 2 + skew / 2, .y = center.y - height / 2 };
+    const top_left = Vector2{ .x = center.x - width / 2 + skew / 2, .y = center.y - height / 2 };
+    draw_quad_filled(top_left, top_right, bottom_right, bottom_left, color);
+}
+
+fn draw_cross_filled(center: Vector2, length: f32, thickness: f32, rotation: f32, color: Color) void {
+    const l = length / 2;
+    const t = thickness / 2;
+    const local = [12]Vector2{
+        .{ .x = -t, .y = -l }, .{ .x = t, .y = -l }, .{ .x = t, .y = -t }, .{ .x = l, .y = -t },
+        .{ .x = l, .y = t }, .{ .x = t, .y = t }, .{ .x = t, .y = l }, .{ .x = -t, .y = l },
+        .{ .x = -t, .y = t }, .{ .x = -l, .y = t }, .{ .x = -l, .y = -t }, .{ .x = -t, .y = -t },
+    };
+    var vertices: [12]Vector2 = undefined;
+    for (local, 0..) |point, i| {
+        const rotated = rotate(point, rotation);
+        vertices[i] = .{ .x = center.x + rotated.x, .y = center.y + rotated.y };
+    }
+    draw_polygon_fan(center, &vertices, color);
+}
+
+fn bezier_point(start: Vector2, control: Vector2, end: Vector2, t: f32) Vector2 {
+    const u = 1 - t;
+    return .{
+        .x = u * u * start.x + 2 * u * t * control.x + t * t * end.x,
+        .y = u * u * start.y + 2 * u * t * control.y + t * t * end.y,
+    };
+}
+
+fn bezier_tangent(start: Vector2, control: Vector2, end: Vector2, t: f32) Vector2 {
+    return .{
+        .x = 2 * (1 - t) * (control.x - start.x) + 2 * t * (end.x - control.x),
+        .y = 2 * (1 - t) * (control.y - start.y) + 2 * t * (end.y - control.y),
+    };
+}
+
+fn draw_curved_ribbon_filled(start: Vector2, end: Vector2, thickness: f32, bend: f32, segments: c_int, color: Color) void {
+    if (segments < 1) return;
+
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const length = @sqrt(dx * dx + dy * dy);
+    if (length <= 0) return;
+
+    const control = Vector2{
+        .x = (start.x + end.x) / 2 - dy / length * bend,
+        .y = (start.y + end.y) / 2 + dx / length * bend,
+    };
+    const half = thickness / 2;
+    const count: f32 = @floatFromInt(segments);
+    var i: c_int = 0;
+    while (i < segments) : (i += 1) {
+        const t0 = @as(f32, @floatFromInt(i)) / count;
+        const t1 = @as(f32, @floatFromInt(i + 1)) / count;
+        const p0 = bezier_point(start, control, end, t0);
+        const p1 = bezier_point(start, control, end, t1);
+        const d0 = bezier_tangent(start, control, end, t0);
+        const d1 = bezier_tangent(start, control, end, t1);
+        var l0 = @sqrt(d0.x * d0.x + d0.y * d0.y);
+        var l1 = @sqrt(d1.x * d1.x + d1.y * d1.y);
+        if (l0 <= 0) l0 = 1;
+        if (l1 <= 0) l1 = 1;
+
+        const n0 = Vector2{ .x = -d0.y / l0, .y = d0.x / l0 };
+        const n1 = Vector2{ .x = -d1.y / l1, .y = d1.x / l1 };
+        const a = Vector2{ .x = p0.x + n0.x * half, .y = p0.y + n0.y * half };
+        const b = Vector2{ .x = p0.x - n0.x * half, .y = p0.y - n0.y * half };
+        const c = Vector2{ .x = p1.x + n1.x * half, .y = p1.y + n1.y * half };
+        const d = Vector2{ .x = p1.x - n1.x * half, .y = p1.y - n1.y * half };
+
+        rl.DrawTriangle(a, b, c, color);
+        rl.DrawTriangle(b, d, c, color);
+    }
+}
+
+fn draw_map_pin_filled(tip: Vector2, width: f32, height: f32, segments: c_int, color: Color) void {
+    if (segments < 1) return;
+
+    var radius = width / 2;
+    var distance = height - radius;
+    if (distance < radius) {
+        radius = height / 2;
+        distance = height - radius;
+    }
+    if (radius <= 0 or distance <= 0) return;
+
+    const angle = std.math.asin(clamp(radius / distance, -1, 1));
+    const from = std.math.pi - angle;
+    const to = 2 * std.math.pi + angle;
+    const center = Vector2{ .x = tip.x, .y = tip.y - distance };
+    const first = radial_point(center, radius, from);
+    var previous = first;
+    const count: f32 = @floatFromInt(segments);
+    var i: c_int = 1;
+    while (i <= segments) : (i += 1) {
+        const phi = from + (to - from) * (@as(f32, @floatFromInt(i)) / count);
+        const current = radial_point(center, radius, phi);
+        rl.DrawTriangle(center, previous, current, color);
+        previous = current;
+    }
+    rl.DrawTriangle(center, previous, tip, color);
+    rl.DrawTriangle(center, tip, first, color);
+}
+
+fn draw_speech_bubble_filled(body: Rectangle, tail_tip: Vector2, tail_width: f32, roundness: f32, segments: c_int, color: Color) void {
+    draw_rounded_rectangle_filled(body, roundness, segments, color);
+
+    const width = clamp(tail_width, 0, body.width);
+    const half = width / 2;
+    const base_y = if (tail_tip.y >= body.y + body.height / 2) body.y + body.height else body.y;
+    const base_x = clamp(tail_tip.x, body.x + half, body.x + body.width - half);
+    rl.DrawTriangle(.{ .x = base_x - half, .y = base_y }, .{ .x = base_x + half, .y = base_y }, tail_tip, color);
+}
+
+fn draw_lightning_bolt_filled(center: Vector2, width: f32, height: f32, color: Color) void {
+    const u = [7]f32{ 0.45, 0.80, 0.55, 0.90, 0.20, 0.45, 0.10 };
+    const v = [7]f32{ 0.00, 0.00, 0.40, 0.40, 1.00, 0.55, 0.55 };
+    var vertices: [7]Vector2 = undefined;
+    for (u, v, 0..) |uu, vv, i| {
+        vertices[i] = .{ .x = center.x + (uu - 0.5) * width, .y = center.y + (vv - 0.5) * height };
+    }
+    draw_polygon_fan(center, &vertices, color);
+}
+
+fn draw_arrow_filled(start: Vector2, end: Vector2, shaft_thickness: f32, head_length: f32, head_width: f32, color: Color) void {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const length = @sqrt(dx * dx + dy * dy);
+    if (length <= 0) return;
+
+    const dir = Vector2{ .x = dx / length, .y = dy / length };
+    const perp = Vector2{ .x = -dir.y, .y = dir.x };
+    const half = shaft_thickness / 2;
+    const base = Vector2{ .x = end.x - dir.x * head_length, .y = end.y - dir.y * head_length };
+
+    const a = Vector2{ .x = start.x + perp.x * half, .y = start.y + perp.y * half };
+    const b = Vector2{ .x = start.x - perp.x * half, .y = start.y - perp.y * half };
+    const c = Vector2{ .x = base.x + perp.x * half, .y = base.y + perp.y * half };
+    const d = Vector2{ .x = base.x - perp.x * half, .y = base.y - perp.y * half };
+    rl.DrawTriangle(a, b, c, color);
+    rl.DrawTriangle(b, d, c, color);
+
+    const head_half = head_width / 2;
+    rl.DrawTriangle(
+        .{ .x = base.x + perp.x * head_half, .y = base.y + perp.y * head_half },
+        .{ .x = base.x - perp.x * head_half, .y = base.y - perp.y * head_half },
+        end,
+        color,
+    );
+}
+
+pub fn draw_rounded_rectangle(rec: Rectangle, radius: f32, segments: c_int, color: Color) void {
+    draw_rounded_rectangle_filled(rec, radius, segments, color);
+}
+
+pub fn draw_rounded_rectangle_hollow(rec: Rectangle, radius: f32, segments: c_int, border: f32, color: Color, background_color: Color) void {
+    draw_rounded_rectangle_filled(rec, radius, segments, color);
+    draw_rounded_rectangle_filled(
+        .{ .x = rec.x + border, .y = rec.y + border, .width = rec.width - border * 2, .height = rec.height - border * 2 },
+        radius - border,
+        segments,
+        background_color,
+    );
+}
+
+pub fn draw_star(center: Vector2, points: c_int, outer_radius: f32, inner_radius: f32, rotation: f32, color: Color) void {
+    draw_star_filled(center, points, outer_radius, inner_radius, rotation, color);
+}
+
+pub fn draw_star_hollow(center: Vector2, points: c_int, outer_radius: f32, inner_radius: f32, rotation: f32, border: f32, color: Color, background_color: Color) void {
+    draw_star_filled(center, points, outer_radius, inner_radius, rotation, color);
+    draw_star_filled(center, points, outer_radius - border, inner_radius - border, rotation, background_color);
+}
+
+pub fn draw_trapezoid(center: Vector2, top_width: f32, bottom_width: f32, height: f32, color: Color) void {
+    draw_trapezoid_filled(center, top_width, bottom_width, height, color);
+}
+
+pub fn draw_trapezoid_hollow(center: Vector2, top_width: f32, bottom_width: f32, height: f32, border: f32, color: Color, background_color: Color) void {
+    draw_trapezoid_filled(center, top_width, bottom_width, height, color);
+    draw_trapezoid_filled(center, top_width - border * 2, bottom_width - border * 2, height - border * 2, background_color);
+}
+
+pub fn draw_parallelogram(center: Vector2, width: f32, height: f32, skew: f32, color: Color) void {
+    draw_parallelogram_filled(center, width, height, skew, color);
+}
+
+pub fn draw_parallelogram_hollow(center: Vector2, width: f32, height: f32, skew: f32, border: f32, color: Color, background_color: Color) void {
+    draw_parallelogram_filled(center, width, height, skew, color);
+    const inner_width = width - border * 2;
+    const inner_skew = if (width > 0) skew * (inner_width / width) else skew;
+    draw_parallelogram_filled(center, inner_width, height - border * 2, inner_skew, background_color);
+}
+
+pub fn draw_cross(center: Vector2, length: f32, thickness: f32, rotation: f32, color: Color) void {
+    draw_cross_filled(center, length, thickness, rotation, color);
+}
+
+pub fn draw_cross_hollow(center: Vector2, length: f32, thickness: f32, rotation: f32, border: f32, color: Color, background_color: Color) void {
+    draw_cross_filled(center, length, thickness, rotation, color);
+    draw_cross_filled(center, length - border * 2, thickness - border * 2, rotation, background_color);
+}
+
+pub fn draw_curved_ribbon(start: Vector2, end: Vector2, thickness: f32, bend: f32, segments: c_int, color: Color) void {
+    draw_curved_ribbon_filled(start, end, thickness, bend, segments, color);
+}
+
+pub fn draw_curved_ribbon_hollow(start: Vector2, end: Vector2, thickness: f32, bend: f32, segments: c_int, border: f32, color: Color, background_color: Color) void {
+    draw_curved_ribbon_filled(start, end, thickness, bend, segments, color);
+    draw_curved_ribbon_filled(start, end, thickness - border * 2, bend, segments, background_color);
+}
+
+pub fn draw_map_pin(tip: Vector2, width: f32, height: f32, segments: c_int, color: Color) void {
+    draw_map_pin_filled(tip, width, height, segments, color);
+}
+
+pub fn draw_map_pin_hollow(tip: Vector2, width: f32, height: f32, segments: c_int, border: f32, color: Color, background_color: Color) void {
+    draw_map_pin_filled(tip, width, height, segments, color);
+    draw_map_pin_filled(.{ .x = tip.x, .y = tip.y - border }, width - border * 2, height - border * 2, segments, background_color);
+}
+
+pub fn draw_speech_bubble(body: Rectangle, tail_tip: Vector2, tail_width: f32, roundness: f32, segments: c_int, color: Color) void {
+    draw_speech_bubble_filled(body, tail_tip, tail_width, roundness, segments, color);
+}
+
+pub fn draw_speech_bubble_hollow(body: Rectangle, tail_tip: Vector2, tail_width: f32, roundness: f32, segments: c_int, border: f32, color: Color, background_color: Color) void {
+    draw_speech_bubble_filled(body, tail_tip, tail_width, roundness, segments, color);
+
+    const body_center = Vector2{ .x = body.x + body.width / 2, .y = body.y + body.height / 2 };
+    const dx = body_center.x - tail_tip.x;
+    const dy = body_center.y - tail_tip.y;
+    const length = @sqrt(dx * dx + dy * dy);
+    var inner_tip = tail_tip;
+    if (length > 0) {
+        inner_tip = .{ .x = tail_tip.x + dx / length * border, .y = tail_tip.y + dy / length * border };
+    }
+
+    draw_speech_bubble_filled(
+        .{ .x = body.x + border, .y = body.y + border, .width = body.width - border * 2, .height = body.height - border * 2 },
+        inner_tip,
+        tail_width - border * 2,
+        roundness - border,
+        segments,
+        background_color,
+    );
+}
+
+pub fn draw_lightning_bolt(center: Vector2, width: f32, height: f32, color: Color) void {
+    draw_lightning_bolt_filled(center, width, height, color);
+}
+
+pub fn draw_lightning_bolt_hollow(center: Vector2, width: f32, height: f32, border: f32, color: Color, background_color: Color) void {
+    draw_lightning_bolt_filled(center, width, height, color);
+    draw_lightning_bolt_filled(center, width - border * 2, height - border * 2, background_color);
+}
+
+pub fn draw_arrow(start: Vector2, end: Vector2, shaft_thickness: f32, head_length: f32, head_width: f32, color: Color) void {
+    draw_arrow_filled(start, end, shaft_thickness, head_length, head_width, color);
+}
+
+pub fn draw_arrow_hollow(start: Vector2, end: Vector2, shaft_thickness: f32, head_length: f32, head_width: f32, border: f32, color: Color, background_color: Color) void {
+    draw_arrow_filled(start, end, shaft_thickness, head_length, head_width, color);
+
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const length = @sqrt(dx * dx + dy * dy);
+    if (length <= 0) return;
+
+    const dir = Vector2{ .x = dx / length, .y = dy / length };
+    const inner_start = Vector2{ .x = start.x + dir.x * border, .y = start.y + dir.y * border };
+    const inner_end = Vector2{ .x = end.x - dir.x * border, .y = end.y - dir.y * border };
+    draw_arrow_filled(inner_start, inner_end, shaft_thickness - border * 2, head_length - border, head_width - border * 2, background_color);
+}
+
+pub fn draw_burst(center: Vector2, inner_radius: f32, outer_radius: f32, spikes: c_int, rotation: f32, color: Color) void {
+    draw_star_filled(center, spikes, outer_radius, inner_radius, rotation, color);
+}
+
+pub fn draw_burst_hollow(center: Vector2, inner_radius: f32, outer_radius: f32, spikes: c_int, rotation: f32, border: f32, color: Color, background_color: Color) void {
+    draw_star_filled(center, spikes, outer_radius, inner_radius, rotation, color);
+    draw_star_filled(center, spikes, outer_radius - border, inner_radius - border, rotation, background_color);
+}
